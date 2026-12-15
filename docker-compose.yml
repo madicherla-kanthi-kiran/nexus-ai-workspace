@@ -1,0 +1,12 @@
+services:
+  api:
+    build: ./backend
+    env_file:
+      - .env.example
+    ports:
+      - "8000:8000"
+    volumes:
+      - nexus_data:/app/data
+
+volumes:
+  nexus_data:
