@@ -1,41 +1,34 @@
 # Nexus AI Workspace — Multi-Tenant Hybrid RAG SaaS Platform
 
-Enterprise knowledge workspace combining **BM25 lexical search**, **256-dim hashed n-gram vector embeddings**, and **Reciprocal Rank Fusion (RRF)** with citation-grounded synthesis, multi-tenant RBAC, and scoped API keys.
+<p>
+  <a href="https://github.com/rockingkanthi12345-cell/nexus-ai-workspace/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/rockingkanthi12345-cell/nexus-ai-workspace/ci.yml?branch=main&style=flat-square&logo=github" alt="CI Status"></a>
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12">
+  <img src="https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/React-18%20TypeScript-3178C6?style=flat-square&logo=react&logoColor=white" alt="React TS">
+  <img src="https://img.shields.io/badge/License-MIT-yellow?style=flat-square" alt="License MIT">
+</p>
 
-## Key Engineering Features
-- **Hybrid RAG Engine (`backend/app/rag.py`)**: Sliding-window paragraph/word chunker, BM25 (`k1=1.5, b=0.75`), normalized NumPy hashed unigram/bigram/char-3gram vectors, RRF (`k=60`), and a `0.22` minimum confidence gate that returns explicit insufficient-evidence responses instead of hallucinating. Optional local Ollama synthesis hook (`use_local_llm=true`) with automatic extractive fallback.
-- **Multi-Tenant Auth & RBAC (`backend/app/security.py`)**: PBKDF2-HMAC-SHA256 (`120,000` iterations, per-user salt), HS256 JWT (`PyJWT`), 4-tier workspace roles (`owner > admin > member > viewer`), and SHA-256 hashed workspace API keys (`nxs_live_*`, displayed once on creation, revocable).
-- **Security Controls**: Explicit CORS origin allowlist, `StrictSchema` (`extra="forbid"`), sliding-window rate limiter returning HTTP `429` + `Retry-After`, security response headers (`CSP`, `nosniff`, `DENY`), 5 MB UTF-8 upload guard, and sanitized HTTP 500 handler.
-- **Full-Stack React 18 + TypeScript UI (`frontend/`)**: Grounded Chat with clickable citation pills and Source Chunk Inspector drawer, Knowledge Base ingestion & Hybrid Search Debugger showing BM25/Cosine/RRF scores, RBAC & API Key management, SVG Analytics dashboard, and Dark/Light theme toggle.
+Enterprise multi-tenant AI knowledge platform uniting **Okapi BM25 lexical scoring**, **256-dim signed hashed vectors**, and **Reciprocal Rank Fusion (`RRF, k=60`)** with **SSE token streaming**, clickable grounded citations, 4-tier workspace RBAC, SHA-256 `X-API-Key` automation auth, and telemetry analytics.
 
-## Quick Start (Local)
+## Key Engineering Capabilities
+- **Hybrid RAG & SSE Streaming (`backend/app/rag.py`, `routers/chat.py`)**: Sliding-window chunker, BM25 + normalized NumPy vectors + RRF fusion, `0.22` minimum confidence gate (`insufficient_evidence` hallucination guard), `POST /chat/stream` Server-Sent Events streaming, and optional localhost Ollama synthesis hook.
+- **Enterprise Auth & RBAC (`backend/app/security.py`)**: PBKDF2-HMAC-SHA256 (`120k` rounds), HS256 JWT (`PyJWT`), 4-tier roles (`owner > admin > member > viewer`), and single-reveal revocable `nxs_live_*` SHA-256 API keys.
+- **Hardened API Boundaries**: Pydantic v2 `StrictSchema` (`extra="forbid"`), sliding-window HTTP `429` + `Retry-After` limiter, 5 MB UTF-8 upload check, strict CSP headers, and sanitized 500 handler.
+- **Interactive React 18 + TS UI (`frontend/`)**: Streaming chat, clickable citation pills with Source Chunk Inspector drawer, Hybrid Search Debugger with score bars, RBAC & API Key management, SVG Analytics, and Dark/Light themes.
 
-### Backend
+## Architecture & Docs
+- [Architecture Overview & Mermaid Diagram](docs/ARCHITECTURE.md)
+- [ADR-001: Hybrid BM25 + Hashed Vector Retrieval](docs/adr/001-hybrid-rrf-retrieval.md)
+- [Security Policy](SECURITY.md)
+
+## Quick Start & Verification
 ```bash
-cd backend
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
-```
+# Backend tests (JWT, RBAC, RAG, SSE streaming, API keys, rate limiter)
+cd backend && pip install -r requirements.txt && pytest -v
 
-### Frontend
-```bash
-cd frontend
-npm install
-npm run dev
-```
+# Retrieval accuracy benchmark (Recall@3, MRR, NDCG@3, hallucination gate)
+python scripts/eval_rag.py
 
-### Tests
-```bash
-cd backend
-pytest -v
+# Frontend TypeScript check & Vite bundle
+cd frontend && npm install && npm run build
 ```
-
-```bash
-cd frontend
-npm run build
-```
-
-## Environment Variables
-Copy `.env.example` to `.env` before production deployment and set a strong `APP_SECRET_KEY`.

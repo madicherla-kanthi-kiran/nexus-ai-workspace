@@ -100,6 +100,50 @@ export const api = {
   getMessages: (token: string, wsId: number, sessionId: number) =>
     request<ChatMessage[]>(`/api/workspaces/${wsId}/sessions/${sessionId}/messages`, {}, token),
 
+  sendChatStream: async (
+    token: string,
+    wsId: number,
+    query: string,
+    sessionId: number | null,
+    useLocalLlm: boolean,
+    handlers: {
+      onMeta?: (payload: { session_id: number; user_message: ChatMessage; grounded: boolean; citations: Citation[] }) => void;
+      onDelta?: (text: string) => void;
+      onDone?: (payload: { session_id: number; assistant_message: ChatMessage }) => void;
+    }
+  ): Promise<void> => {
+    const resp = await fetch(`${API_BASE}/api/workspaces/${wsId}/chat/stream`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ query, session_id: sessionId, top_k: 4, use_local_llm: useLocalLlm }),
+    });
+    if (!resp.ok || !resp.body) {
+      const data = await resp.json().catch(() => ({}));
+      throw new Error(data.detail || `Stream failed (${resp.status})`);
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith("data: ")) continue;
+        const ev = JSON.parse(line.slice(6));
+        if (ev.type === "meta") handlers.onMeta?.(ev);
+        else if (ev.type === "delta") handlers.onDelta?.(ev.text);
+        else if (ev.type === "done") handlers.onDone?.(ev);
+      }
+    }
+  },
+
   sendChat: (
     token: string,
     wsId: number,

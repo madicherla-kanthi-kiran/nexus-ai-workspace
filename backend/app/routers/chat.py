@@ -3,6 +3,7 @@ import time
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -35,6 +36,91 @@ def _serialize_message(msg: ChatMessage) -> ChatMessageOut:
         latency_ms=msg.latency_ms,
         created_at=msg.created_at,
     )
+
+
+def _execute_grounded_chat(
+    workspace_id: int,
+    payload: ChatRequest,
+    user: User | None,
+    db: Session,
+) -> tuple[int, ChatMessage, ChatMessage, str]:
+    started = time.perf_counter()
+
+    if payload.session_id is not None:
+        session = (
+            db.query(ChatSession)
+            .filter(ChatSession.id == payload.session_id, ChatSession.workspace_id == workspace_id)
+            .first()
+        )
+        if not session:
+            raise HTTPException(status_code=404, detail="Chat session not found")
+    else:
+        session = ChatSession(
+            workspace_id=workspace_id,
+            user_id=user.id if user else None,
+            title=payload.query[:72],
+        )
+        db.add(session)
+        db.flush()
+
+    rows = (
+        db.query(DocumentChunk, Document.title)
+        .join(Document, DocumentChunk.document_id == Document.id)
+        .filter(DocumentChunk.workspace_id == workspace_id)
+        .all()
+    )
+    records = [
+        ChunkRecord(
+            chunk_id=chunk.id,
+            document_id=chunk.document_id,
+            document_title=doc_title,
+            chunk_index=chunk.chunk_index,
+            content=chunk.content,
+            embedding=parse_embedding(chunk.embedding_json),
+        )
+        for chunk, doc_title in rows
+    ]
+
+    hits = hybrid_search(payload.query, records, top_k=payload.top_k)
+    answer_text, citations, grounded, synthesis_mode = synthesize_grounded_answer(
+        payload.query,
+        hits,
+        use_local_llm=payload.use_local_llm,
+    )
+    elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+
+    user_msg = ChatMessage(
+        session_id=session.id,
+        role="user",
+        content=payload.query,
+        citations_json="[]",
+        grounded=True,
+        latency_ms=0.0,
+    )
+    assistant_msg = ChatMessage(
+        session_id=session.id,
+        role="assistant",
+        content=answer_text,
+        citations_json=json.dumps(citations),
+        grounded=grounded,
+        latency_ms=elapsed_ms,
+    )
+    db.add(user_msg)
+    db.add(assistant_msg)
+    db.add(
+        UsageEvent(
+            workspace_id=workspace_id,
+            event_type="chat",
+            grounded=grounded,
+            tokens_processed=len(payload.query.split()) + len(answer_text.split()),
+            latency_ms=elapsed_ms,
+            meta_json=json.dumps({"mode": synthesis_mode, "citations": len(citations)}),
+        )
+    )
+    db.commit()
+    db.refresh(user_msg)
+    db.refresh(assistant_msg)
+    return session.id, user_msg, assistant_msg, synthesis_mode
 
 
 @router.get("/sessions", response_model=list[SessionOut])
@@ -128,86 +214,61 @@ def grounded_chat(
     db: Annotated[Session, Depends(get_db)],
 ) -> ChatResponse:
     user, _api_key = actor
-    started = time.perf_counter()
-
-    if payload.session_id is not None:
-        session = (
-            db.query(ChatSession)
-            .filter(ChatSession.id == payload.session_id, ChatSession.workspace_id == workspace_id)
-            .first()
-        )
-        if not session:
-            raise HTTPException(status_code=404, detail="Chat session not found")
-    else:
-        session = ChatSession(
-            workspace_id=workspace_id,
-            user_id=user.id if user else None,
-            title=payload.query[:72],
-        )
-        db.add(session)
-        db.flush()
-
-    rows = (
-        db.query(DocumentChunk, Document.title)
-        .join(Document, DocumentChunk.document_id == Document.id)
-        .filter(DocumentChunk.workspace_id == workspace_id)
-        .all()
+    session_id, user_msg, assistant_msg, synthesis_mode = _execute_grounded_chat(
+        workspace_id=workspace_id, payload=payload, user=user, db=db
     )
-    records = [
-        ChunkRecord(
-            chunk_id=chunk.id,
-            document_id=chunk.document_id,
-            document_title=doc_title,
-            chunk_index=chunk.chunk_index,
-            content=chunk.content,
-            embedding=parse_embedding(chunk.embedding_json),
-        )
-        for chunk, doc_title in rows
-    ]
-
-    hits = hybrid_search(payload.query, records, top_k=payload.top_k)
-    answer_text, citations, grounded, synthesis_mode = synthesize_grounded_answer(
-        payload.query,
-        hits,
-        use_local_llm=payload.use_local_llm,
-    )
-    elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-
-    user_msg = ChatMessage(
-        session_id=session.id,
-        role="user",
-        content=payload.query,
-        citations_json="[]",
-        grounded=True,
-        latency_ms=0.0,
-    )
-    assistant_msg = ChatMessage(
-        session_id=session.id,
-        role="assistant",
-        content=answer_text,
-        citations_json=json.dumps(citations),
-        grounded=grounded,
-        latency_ms=elapsed_ms,
-    )
-    db.add(user_msg)
-    db.add(assistant_msg)
-    db.add(
-        UsageEvent(
-            workspace_id=workspace_id,
-            event_type="chat",
-            grounded=grounded,
-            tokens_processed=len(payload.query.split()) + len(answer_text.split()),
-            latency_ms=elapsed_ms,
-            meta_json=json.dumps({"mode": synthesis_mode, "citations": len(citations)}),
-        )
-    )
-    db.commit()
-    db.refresh(user_msg)
-    db.refresh(assistant_msg)
-
     return ChatResponse(
-        session_id=session.id,
+        session_id=session_id,
         user_message=_serialize_message(user_msg),
         assistant_message=_serialize_message(assistant_msg),
         synthesis_mode=synthesis_mode,
+    )
+
+
+@router.post("/chat/stream")
+def grounded_chat_stream(
+    workspace_id: int,
+    payload: ChatRequest,
+    actor: Annotated[tuple[User | None, ApiKey | None], Depends(resolve_chat_actor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> StreamingResponse:
+    """Stream grounded RAG tokens, citations, and completion metadata over SSE."""
+    user, _api_key = actor
+    session_id, user_msg, assistant_msg, synthesis_mode = _execute_grounded_chat(
+        workspace_id=workspace_id, payload=payload, user=user, db=db
+    )
+    user_out = _serialize_message(user_msg)
+    assistant_out = _serialize_message(assistant_msg)
+
+    def _event_stream():
+        meta_event = {
+            "type": "meta",
+            "session_id": session_id,
+            "user_message": user_out.model_dump(mode="json"),
+            "grounded": assistant_out.grounded,
+            "citations": [c.model_dump(mode="json") for c in assistant_out.citations],
+            "synthesis_mode": synthesis_mode,
+        }
+        yield f"data: {json.dumps(meta_event)}\n\n"
+
+        words = assistant_out.content.split(" ")
+        chunk_size = 4
+        for idx in range(0, len(words), chunk_size):
+            part = " ".join(words[idx : idx + chunk_size])
+            if idx + chunk_size < len(words):
+                part += " "
+            yield f"data: {json.dumps({'type': 'delta', 'text': part})}\n\n"
+
+        done_event = {
+            "type": "done",
+            "session_id": session_id,
+            "assistant_message": assistant_out.model_dump(mode="json"),
+            "synthesis_mode": synthesis_mode,
+        }
+        yield f"data: {json.dumps(done_event)}\n\n"
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

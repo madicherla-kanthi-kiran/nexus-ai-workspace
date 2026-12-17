@@ -19,6 +19,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - run: pytest -v
+      - run: python ../scripts/eval_rag.py
 
   frontend-build:
     runs-on: ubuntu-latest

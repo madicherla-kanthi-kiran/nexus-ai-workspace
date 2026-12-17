@@ -212,16 +212,40 @@ export function App() {
   async function handleSendChat(e: React.FormEvent) {
     e.preventDefault();
     if (!token || !activeWsId || !chatQuery.trim()) return;
+    const submitted = chatQuery.trim();
     setError(null);
     setBusy(true);
+    setChatQuery("");
+    const tempId = -Date.now();
     try {
-      const res = await api.sendChat(token, activeWsId, chatQuery.trim(), activeSessionId, useLocalLlm);
-      setActiveSessionId(res.session_id);
-      setMessages((prev) => [...prev, res.user_message, res.assistant_message]);
-      if (res.assistant_message.citations.length > 0) {
-        setSelectedCitation(res.assistant_message.citations[0]);
-      }
-      setChatQuery("");
+      await api.sendChatStream(token, activeWsId, submitted, activeSessionId, useLocalLlm, {
+        onMeta: (meta) => {
+          setActiveSessionId(meta.session_id);
+          const pendingAssistant: ChatMessage = {
+            id: tempId,
+            role: "assistant",
+            content: "",
+            citations: meta.citations,
+            grounded: meta.grounded,
+            latency_ms: 0,
+            created_at: new Date().toISOString(),
+          };
+          setMessages((prev) => [...prev, meta.user_message, pendingAssistant]);
+          if (meta.citations.length > 0) {
+            setSelectedCitation(meta.citations[0]);
+          }
+        },
+        onDelta: (chunk) => {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempId ? { ...m, content: m.content + chunk } : m))
+          );
+        },
+        onDone: (done) => {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempId ? done.assistant_message : m))
+          );
+        },
+      });
       await refreshWorkspace();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Chat request failed");
@@ -692,6 +716,12 @@ export function App() {
                     <span>Cosine: {hit.vector_score}</span>
                     <span>RRF: {hit.rrf_score}</span>
                     <span>Conf: {Math.round(hit.confidence * 100)}%</span>
+                  </div>
+                  <div className="score-bar-track" aria-hidden="true">
+                    <div
+                      className="score-bar-fill"
+                      style={{ width: `${Math.min(100, Math.round(hit.confidence * 100))}%` }}
+                    />
                   </div>
                   <div>{hit.content}</div>
                 </div>
