@@ -1,7 +1,7 @@
 # Nexus AI Workspace — Multi-Tenant Hybrid RAG SaaS Platform
 
 <p>
-  <a href="https://github.com/rockingkanthi12345-cell/nexus-ai-workspace/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/rockingkanthi12345-cell/nexus-ai-workspace/ci.yml?branch=main&style=flat-square&logo=github" alt="CI Status"></a>
+  <a href="https://github.com/madicherla-kanthi-kiran/nexus-ai-workspace/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/madicherla-kanthi-kiran/nexus-ai-workspace/ci.yml?branch=main&style=flat-square&logo=github" alt="CI Status"></a>
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12">
   <img src="https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI">
   <img src="https://img.shields.io/badge/React-18%20TypeScript-3178C6?style=flat-square&logo=react&logoColor=white" alt="React TS">
