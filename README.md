@@ -21,6 +21,19 @@ Enterprise multi-tenant AI knowledge platform uniting **Okapi BM25 lexical scori
 - [ADR-001: Hybrid BM25 + Hashed Vector Retrieval](docs/adr/001-hybrid-rrf-retrieval.md)
 - [Security Policy](SECURITY.md)
 
+## Architecture
+
+```mermaid
+flowchart LR
+    UI[React 18 + TypeScript] -->|JWT / API key| API[FastAPI]
+    API --> RBAC[Workspace RBAC]
+    API --> RAG[BM25 + hashed vectors + RRF]
+    RAG --> Gate{Confidence gate}
+    Gate -->|grounded| Stream[SSE streaming + citations]
+    Gate -->|weak evidence| Refuse[insufficient_evidence]
+    API --> DB[(SQLAlchemy store)]
+```
+
 ## Quick Start & Verification
 ```bash
 # Backend tests (JWT, RBAC, RAG, SSE streaming, API keys, rate limiter)
@@ -31,4 +44,14 @@ python scripts/eval_rag.py
 
 # Frontend TypeScript check & Vite bundle
 cd frontend && npm install && npm run build
+```
+
+## Repository layout
+
+```text
+backend/    FastAPI app (auth, RBAC, hybrid RAG, SSE chat) + pytest suite
+frontend/   React 18 + TypeScript workspace UI (Vite)
+scripts/    retrieval evaluation (Recall@k, MRR, NDCG)
+deploy/     nginx configuration
+docs/       architecture overview and ADRs
 ```
